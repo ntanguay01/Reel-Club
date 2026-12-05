@@ -64,6 +64,18 @@ class RatingUpdate(BaseModel):
 
     _check_score = field_validator("score")(one_decimal)
 
+class WatchlistCreate(BaseModel):
+    guild_id: str
+    discord_id: str
+    username: str
+    tmdb_id: int
+    note: str | None = Field(default=None, max_length=500)
+
+
+class WatchlistUpdate(BaseModel):
+    discord_id: str  # must match the entry's owner
+    watched: bool | None = None
+    note: str | None = Field(default=None, max_length=500)  # send null to clear
 
 # ---------------------------------------------------------------- helpers
 RATING_SELECT = """
@@ -75,6 +87,27 @@ RATING_SELECT = """
     JOIN titles  t ON t.id = r.title_id
 """
 
+WATCHLIST_SELECT = """
+    SELECT w.id, w.guild_id, m.discord_id, m.username,
+           t.tmdb_id, t.title, t.release_year, t.poster_url,
+           w.watched, w.note, w.added_at, w.updated_at
+    FROM watchlist w
+    JOIN members m ON m.id = w.member_id
+    JOIN titles  t ON t.id = w.title_id
+"""
+
+
+def fetch_watch(db: sqlite3.Connection, entry_id: int) -> dict:
+    row = db.execute(f"{WATCHLIST_SELECT} WHERE w.id = ?", (entry_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Watchlist entry not found.")
+    return watch_to_dict(row)
+
+
+def watch_to_dict(row: sqlite3.Row) -> dict:
+    entry = dict(row)
+    entry["watched"] = bool(entry["watched"])
+    return entry
 
 def fetch_rating(db: sqlite3.Connection, rating_id: int) -> dict:
     row = db.execute(f"{RATING_SELECT} WHERE r.id = ?", (rating_id,)).fetchone()
@@ -113,6 +146,15 @@ def upsert_title(db: sqlite3.Connection, movie: dict) -> int:
     )
     return db.execute("SELECT id FROM titles WHERE tmdb_id = ?", (movie["tmdb_id"],)).fetchone()["id"]
 
+
+async def ensure_title(db: sqlite3.Connection, tmdb_id: int) -> int:
+    """Return our id for a movie, fetching and caching it from TMDB if we have not seen it."""
+    row = db.execute("SELECT id FROM titles WHERE tmdb_id = ?", (tmdb_id,)).fetchone()
+    if row:
+        return row["id"]
+    movie = await tmdb.get_movie(tmdb_id)
+    with db:
+        return upsert_title(db, movie)
 
 # ----------------------------------------------------------- title lookup
 @app.get("/titles/search")
@@ -223,4 +265,85 @@ async def delete_rating(
         raise HTTPException(403, "You can only delete your own ratings.")
     with db:
         db.execute("DELETE FROM ratings WHERE id = ?", (rating_id,))
+    return Response(status_code=204)
+
+# -------------------------------------------------------------- watchlist
+# Each member's watchlist is private: every read requires the owner's discord_id.
+@app.post("/watchlist", status_code=201)
+async def add_to_watchlist(payload: WatchlistCreate, db: sqlite3.Connection = Depends(get_db)):
+    title_id = await ensure_title(db, payload.tmdb_id)
+    try:
+        with db:
+            member_id = upsert_member(db, payload.discord_id, payload.username)
+            cur = db.execute(
+                "INSERT INTO watchlist (guild_id, member_id, title_id, note) VALUES (?, ?, ?, ?)",
+                (payload.guild_id, member_id, title_id, payload.note),
+            )
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "That movie is already on your watchlist.")
+    return fetch_watch(db, cur.lastrowid)
+
+
+@app.get("/watchlist")
+async def list_watchlist(
+    guild_id: str,
+    discord_id: str,
+    tmdb_id: int | None = None,
+    watched: bool | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """List one member's watchlist, unwatched movies first."""
+    where, params = ["w.guild_id = ?", "m.discord_id = ?"], [guild_id, discord_id]
+    if tmdb_id is not None:
+        where.append("t.tmdb_id = ?")
+        params.append(tmdb_id)
+    if watched is not None:
+        where.append("w.watched = ?")
+        params.append(int(watched))
+    rows = db.execute(
+        f"{WATCHLIST_SELECT} WHERE {' AND '.join(where)} "
+        "ORDER BY w.watched ASC, w.added_at DESC, w.id DESC LIMIT ?",
+        params + [limit],
+    ).fetchall()
+    return [watch_to_dict(r) for r in rows]
+
+
+@app.get("/watchlist/{entry_id}")
+async def get_watchlist_entry(
+    entry_id: int, discord_id: str, db: sqlite3.Connection = Depends(get_db)
+):
+    entry = fetch_watch(db, entry_id)
+    if entry["discord_id"] != discord_id:
+        raise HTTPException(403, "That watchlist entry belongs to someone else.")
+    return entry
+
+
+@app.put("/watchlist/{entry_id}")
+async def update_watchlist_entry(
+    entry_id: int, payload: WatchlistUpdate, db: sqlite3.Connection = Depends(get_db)
+):
+    existing = fetch_watch(db, entry_id)
+    if existing["discord_id"] != payload.discord_id:
+        raise HTTPException(403, "You can only edit your own watchlist.")
+    sent = payload.model_fields_set
+    watched = payload.watched if payload.watched is not None else existing["watched"]
+    note = payload.note if "note" in sent else existing["note"]
+    with db:
+        db.execute(
+            "UPDATE watchlist SET watched = ?, note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (int(watched), note, entry_id),
+        )
+    return fetch_watch(db, entry_id)
+
+
+@app.delete("/watchlist/{entry_id}", status_code=204)
+async def remove_from_watchlist(
+    entry_id: int, discord_id: str, db: sqlite3.Connection = Depends(get_db)
+):
+    existing = fetch_watch(db, entry_id)
+    if existing["discord_id"] != discord_id:
+        raise HTTPException(403, "You can only remove entries from your own watchlist.")
+    with db:
+        db.execute("DELETE FROM watchlist WHERE id = ?", (entry_id,))
     return Response(status_code=204)

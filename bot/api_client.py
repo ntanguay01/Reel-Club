@@ -70,6 +70,24 @@ class ReelClubAPI:
             params["discord_id"] = discord_id
         return await self._request("GET", "/ratings", params=params)
 
+     # ---- watchlist (full CRUD, private to each member)
+    async def create_watchlist(self, **payload):
+        return await self._request("POST", "/watchlist", json=payload)
+
+    async def list_watchlist(self, guild_id: str, discord_id: str, tmdb_id=None, watched=None, limit=50):
+        params = {"guild_id": guild_id, "discord_id": discord_id, "limit": limit}
+        if tmdb_id is not None:
+            params["tmdb_id"] = tmdb_id
+        if watched is not None:
+            params["watched"] = "true" if watched else "false"
+        return await self._request("GET", "/watchlist", params=params)
+
+    async def update_watchlist(self, entry_id: int, **payload):
+        return await self._request("PUT", f"/watchlist/{entry_id}", json=payload)
+
+    async def delete_watchlist(self, entry_id: int, discord_id: str):
+        return await self._request("DELETE", f"/watchlist/{entry_id}", params={"discord_id": discord_id})
+
     async def update_rating(self, rating_id: int, **payload):
         return await self._request("PUT", f"/ratings/{rating_id}", json=payload)
 

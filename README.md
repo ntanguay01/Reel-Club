@@ -24,6 +24,12 @@ The bot never touches the database. Every read and write goes through the API.
 | `/myratings` | Movies you have rated in this server | Read |
 | `/editrating title [score] [review]` | Change your score or review | Update |
 | `/deleterating title` | Remove your rating | Delete |
+| `/watchlist add title` | Save a movie to your watchlist | Create |
+| `/watchlist view` | See your saved movies, unwatched first | Read |
+| `/watchlist watched title` | Mark a movie as watched | Update |
+| `/watchlist note title note` | Add or change a note on a saved movie | Update |
+| `/watchlist remove title` | Remove a movie from your list | Delete |
+
 
 Title fields autocomplete from TMDB as you type. A member can rate a movie once per server, and ratings are visible to the whole server.
 
@@ -32,11 +38,7 @@ Title fields autocomplete from TMDB as you type. A member can rate a movie once 
 | Command | What it will do | CRUD |
 |---|---|---|
 | `/recommend genre:<genre>` | Pick a genre from the list Discord shows and get 10 movies. Results are varied, filtered for quality, and skip movies you have already rated or saved | Read |
-| `/watchlist add title` | Save a movie to your watchlist | Create |
-| `/watchlist view` | See your saved movies, unwatched first | Read |
-| `/watchlist watched title` | Mark a movie as watched | Update |
-| `/watchlist note title note` | Add or change a note on a saved movie | Update |
-| `/watchlist remove title` | Remove a movie from your list | Delete |
+
 
 Each member's watchlist is private: only that member can see it, and the bot's replies to watchlist commands are visible only to them.
 
@@ -53,6 +55,10 @@ Each member's watchlist is private: only that member can see it, and the bot's r
 | GET | `/ratings/{id}` | One rating |
 | PUT | `/ratings/{id}` | Update (owner only) |
 | DELETE | `/ratings/{id}?discord_id=` | Delete (owner only) |
+| POST | `/watchlist` | Add a movie to a member's watchlist |
+| GET | `/watchlist?guild_id=&discord_id=` | List a member's watchlist |
+| PUT | `/watchlist/{id}` | Mark as watched or change the note (owner only) |
+| DELETE | `/watchlist/{id}?discord_id=` | Remove a movie (owner only) |
 
 ### Planned
 
@@ -60,10 +66,7 @@ Each member's watchlist is private: only that member can see it, and the bot's r
 |---|---|---|
 | GET | `/genres` | List the movie genres available from TMDB |
 | GET | `/recommendations?genre=&guild_id=&discord_id=` | 10 movies in a genre, skipping ones the member has rated or saved |
-| POST | `/watchlist` | Add a movie to a member's watchlist |
-| GET | `/watchlist?guild_id=&discord_id=` | List a member's watchlist |
-| PUT | `/watchlist/{id}` | Mark as watched or change the note (owner only) |
-| DELETE | `/watchlist/{id}?discord_id=` | Remove a movie (owner only) |
+
 
 Interactive docs for the built endpoints are at `http://127.0.0.1:8000/docs` once the API is running.
 
@@ -75,6 +78,8 @@ Interactive docs for the built endpoints are at `http://127.0.0.1:8000/docs` onc
 | `titles` | Cached TMDB movies | Built |
 | `ratings` | A member's score and review for a title, unique per server | Built |
 | `watchlist` | A member's saved movies, with a watched flag and an optional note, unique per server | Planned |
+
+The watchlist table is created automatically the next time the API starts, so an existing database keeps its data.
 
 ## Setup
 

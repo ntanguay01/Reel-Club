@@ -34,6 +34,20 @@ CREATE TABLE IF NOT EXISTS ratings (
     UNIQUE (guild_id, member_id, title_id)
 );
 
+CREATE TABLE IF NOT EXISTS watchlist (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id    TEXT NOT NULL,
+    member_id   INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    title_id    INTEGER NOT NULL REFERENCES titles(id)  ON DELETE CASCADE,
+    watched     INTEGER NOT NULL DEFAULT 0 CHECK (watched IN (0, 1)),
+    note        TEXT,
+    added_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (guild_id, member_id, title_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_watchlist_member ON watchlist (guild_id, member_id);
+
 CREATE INDEX IF NOT EXISTS idx_ratings_guild_title ON ratings (guild_id, title_id);
 """
 

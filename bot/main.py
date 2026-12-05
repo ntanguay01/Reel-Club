@@ -255,6 +255,164 @@ async def find_my_rating(interaction: discord.Interaction, title: str) -> dict:
         raise APIError(404, "You haven't rated that movie yet. Use `/rate` first.")
     return rows[0]
 
+# --------------------------------------------------- watchlist (private)
+# Every watchlist reply is ephemeral, so only the member who ran the command can see it.
+watchlist = app_commands.Group(
+    name="watchlist", description="Your private movie watchlist", guild_only=True
+)
+
+
+async def my_watchlist_autocomplete(interaction: discord.Interaction, current: str):
+    """Suggest movies from the member's own watchlist (no TMDB call needed)."""
+    try:
+        rows = await bot.api.list_watchlist(
+            str(interaction.guild_id), str(interaction.user.id), limit=100
+        )
+    except APIError:
+        return []
+    current = current.lower()
+    return [
+        app_commands.Choice(name=label(r)[:100], value=f"tmdb:{r['tmdb_id']}")
+        for r in rows
+        if current in r["title"].lower()
+    ][:25]
+
+
+async def find_my_watchlist_entry(interaction: discord.Interaction, title: str) -> dict:
+    tmdb_id = await resolve_title(title)
+    rows = await bot.api.list_watchlist(
+        str(interaction.guild_id), str(interaction.user.id), tmdb_id=tmdb_id, limit=1
+    )
+    if not rows:
+        raise APIError(404, "That movie is not on your watchlist. Add it with `/watchlist add`.")
+    return rows[0]
+
+
+def watch_embed(entry: dict, heading: str, extra: str = "") -> discord.Embed:
+    lines = []
+    if entry.get("note"):
+        lines.append(f"Note: {entry['note']}")
+    if extra:
+        lines.append(extra)
+    embed = discord.Embed(
+        title=f"{heading}: {label(entry)}",
+        description="\n".join(lines) or None,
+        color=discord.Color.teal(),
+    )
+    if entry.get("poster_url"):
+        embed.set_thumbnail(url=entry["poster_url"])
+    embed.set_footer(text="Only you can see this.")
+    return embed
+
+
+@watchlist.command(name="add", description="Save a movie to your watchlist")
+@app_commands.describe(title="Start typing a movie title", note="Optional note, like who recommended it")
+@app_commands.autocomplete(title=title_autocomplete)
+async def watchlist_add(
+    interaction: discord.Interaction,
+    title: str,
+    note: Optional[app_commands.Range[str, 1, 500]] = None,
+):
+    await interaction.response.defer(ephemeral=True)
+    tmdb_id = await resolve_title(title)
+    entry = await bot.api.create_watchlist(
+        guild_id=str(interaction.guild_id),
+        discord_id=str(interaction.user.id),
+        username=interaction.user.display_name,
+        tmdb_id=tmdb_id,
+        note=note,
+    )
+    await interaction.followup.send(embed=watch_embed(entry, "Added to your watchlist"), ephemeral=True)
+
+
+@watchlist.command(name="view", description="See your saved movies, unwatched first")
+@app_commands.describe(status="Show only unwatched or only watched movies")
+@app_commands.choices(
+    status=[
+        app_commands.Choice(name="Unwatched", value="unwatched"),
+        app_commands.Choice(name="Watched", value="watched"),
+    ]
+)
+async def watchlist_view(interaction: discord.Interaction, status: Optional[str] = None):
+    await interaction.response.defer(ephemeral=True)
+    flag = None if status is None else (status == "watched")
+    rows = await bot.api.list_watchlist(
+        str(interaction.guild_id), str(interaction.user.id), watched=flag, limit=50
+    )
+
+    def line(r: dict) -> str:
+        text = f"- **{label(r)}**"
+        if r.get("note"):
+            note = r["note"]
+            text += f": {note[:80]}{'...' if len(note) > 80 else ''}"
+        return text
+
+    embed = discord.Embed(title="Your watchlist", color=discord.Color.teal())
+    if not rows:
+        embed.description = (
+            "Nothing here yet."
+            if status
+            else "Your watchlist is empty. Add a movie with `/watchlist add`."
+        )
+    else:
+        todo = [line(r) for r in rows if not r["watched"]]
+        done = [line(r) for r in rows if r["watched"]]
+        parts = []
+        if todo:
+            parts.append("**To watch**\n" + "\n".join(todo))
+        if done:
+            parts.append("**Watched**\n" + "\n".join(done))
+        embed.description = "\n\n".join(parts)[:4000]
+    embed.set_footer(text="Only you can see this.")
+    await interaction.followup.send(embed=embed, ephemeral=True)
+
+
+@watchlist.command(name="watched", description="Mark a movie on your watchlist as watched")
+@app_commands.describe(title="A movie from your watchlist")
+@app_commands.autocomplete(title=my_watchlist_autocomplete)
+async def watchlist_watched(interaction: discord.Interaction, title: str):
+    await interaction.response.defer(ephemeral=True)
+    entry = await find_my_watchlist_entry(interaction, title)
+    if entry["watched"]:
+        raise APIError(400, f"You already marked **{label(entry)}** as watched.")
+    updated = await bot.api.update_watchlist(
+        entry["id"], discord_id=str(interaction.user.id), watched=True
+    )
+    await interaction.followup.send(
+        embed=watch_embed(updated, "Marked as watched", "Rate it with `/rate`."), ephemeral=True
+    )
+
+
+@watchlist.command(name="note", description="Add, change, or clear the note on a saved movie")
+@app_commands.describe(title="A movie from your watchlist", note="Your note (leave blank to clear it)")
+@app_commands.autocomplete(title=my_watchlist_autocomplete)
+async def watchlist_note(
+    interaction: discord.Interaction,
+    title: str,
+    note: Optional[app_commands.Range[str, 1, 500]] = None,
+):
+    await interaction.response.defer(ephemeral=True)
+    entry = await find_my_watchlist_entry(interaction, title)
+    updated = await bot.api.update_watchlist(
+        entry["id"], discord_id=str(interaction.user.id), note=note
+    )
+    heading = "Note updated" if note else "Note cleared"
+    await interaction.followup.send(embed=watch_embed(updated, heading), ephemeral=True)
+
+
+@watchlist.command(name="remove", description="Remove a movie from your watchlist")
+@app_commands.describe(title="A movie from your watchlist")
+@app_commands.autocomplete(title=my_watchlist_autocomplete)
+async def watchlist_remove(interaction: discord.Interaction, title: str):
+    await interaction.response.defer(ephemeral=True)
+    entry = await find_my_watchlist_entry(interaction, title)
+    await bot.api.delete_watchlist(entry["id"], str(interaction.user.id))
+    await interaction.followup.send(
+        f"Removed **{label(entry)}** from your watchlist.", ephemeral=True
+    )
+
+
+bot.tree.add_command(watchlist)
 
 @bot.tree.error
 async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
