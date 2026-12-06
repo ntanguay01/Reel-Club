@@ -78,7 +78,7 @@ The watchlist table is created automatically the next time the API starts, so an
    ```
    pip install -r requirements.txt
    ```
-2. Run the API, then the bot, in two terminals from this folder:
+2. Run the API, then the bot, in two terminals from the Reel-Club folder:
    ```
    uvicorn api.main:app --reload
    python -m bot.main
