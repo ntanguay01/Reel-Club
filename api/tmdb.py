@@ -40,6 +40,31 @@ def _year(date_str: str | None) -> int | None:
 def _poster(path: str | None) -> str | None:
     return f"{POSTER_BASE}{path}" if path else None
 
+def _brief(m: dict) -> dict:
+    return {
+        "tmdb_id": m["id"],
+        "title": m["title"],
+        "release_year": _year(m.get("release_date")),
+        "overview": m.get("overview") or None,
+        "poster_url": _poster(m.get("poster_path")),
+        "tmdb_score": round(m["vote_average"], 1) if m.get("vote_average") else None,
+    }
+
+
+async def discover_movies(genre_id: int, min_votes: int, min_rating: float, page: int = 1) -> dict:
+    """One page of movies in a genre, most popular first, filtered by vote count and rating."""
+    data = await _get(
+        "/discover/movie",
+        with_genres=genre_id,
+        sort_by="popularity.desc",
+        include_adult="false",
+        page=page,
+        **{"vote_count.gte": min_votes, "vote_average.gte": min_rating},
+    )
+    return {
+        "results": [_brief(m) for m in data.get("results", [])],
+        "total_pages": data.get("total_pages", 1) or 1,
+    }
 
 async def search_movies(query: str, year: int | None = None) -> list[dict]:
     params = {"query": query, "include_adult": "false"}

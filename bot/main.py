@@ -255,6 +255,58 @@ async def find_my_rating(interaction: discord.Interaction, title: str) -> dict:
         raise APIError(404, "You haven't rated that movie yet. Use `/rate` first.")
     return rows[0]
 
+async def genre_autocomplete(interaction: discord.Interaction, current: str):
+    try:
+        genres = await bot.api.list_genres()
+    except APIError:
+        return []
+    current = current.lower()
+    return [
+        app_commands.Choice(name=g["name"], value=g["name"])
+        for g in genres
+        if current in g["name"].lower()
+    ][:25]
+
+
+def blurb(text: Optional[str], limit: int = 110) -> str:
+    if not text:
+        return ""
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "..."
+
+
+@bot.tree.command(name="recommend", description="Get 10 movie recommendations in a genre")
+@app_commands.describe(genre="Pick a genre")
+@app_commands.autocomplete(genre=genre_autocomplete)
+@app_commands.guild_only()
+async def recommend_cmd(interaction: discord.Interaction, genre: str):
+    await interaction.response.defer()
+    result = await bot.api.get_recommendations(
+        genre, str(interaction.guild_id), str(interaction.user.id)
+    )
+    movies = result["movies"]
+    embed = discord.Embed(color=discord.Color.green())
+    if not movies:
+        embed.title = f"No new {result['genre']} movies"
+        embed.description = (
+            "I could not find any I have not already suggested for you. "
+            "You may have rated or saved them all, so try another genre."
+        )
+    else:
+        embed.title = f"{len(movies)} {result['genre']} movies to try"
+        lines = []
+        for i, m in enumerate(movies, 1):
+            score = f", {m['tmdb_score']}/10 on TMDB" if m.get("tmdb_score") else ""
+            line = f"{i}. **{label(m)}**{score}"
+            if m.get("overview"):
+                line += f"\n> {blurb(m['overview'])}"
+            lines.append(line)
+        embed.description = "\n".join(lines)
+    embed.set_footer(
+        text="Skips movies you have rated or saved. Use /info for details or /watchlist add to save one. Data from TMDB."
+    )
+    await interaction.followup.send(embed=embed)
+
 # --------------------------------------------------- watchlist (private)
 # Every watchlist reply is ephemeral, so only the member who ran the command can see it.
 watchlist = app_commands.Group(

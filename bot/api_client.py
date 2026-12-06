@@ -58,6 +58,14 @@ class ReelClubAPI:
         params = {"guild_id": guild_id} if guild_id else None
         return await self._request("GET", f"/titles/{tmdb_id}", params=params)
 
+     # ---- recommendations
+    async def list_genres(self):
+        return await self._request("GET", "/genres")
+
+    async def get_recommendations(self, genre: str, guild_id: str, discord_id: str):
+        params = {"genre": genre, "guild_id": guild_id, "discord_id": discord_id}
+        return await self._request("GET", "/recommendations", params=params)
+
     # ---- ratings (full CRUD)
     async def create_rating(self, **payload):
         return await self._request("POST", "/ratings", json=payload)

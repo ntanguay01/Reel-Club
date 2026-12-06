@@ -11,7 +11,7 @@ load_dotenv()  # must run before the imports below read environment variables
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response  # noqa: E402
 from pydantic import BaseModel, Field, field_validator  # noqa: E402
 
-from . import tmdb  # noqa: E402
+from . import recommend, tmdb  # noqa: E402
 from .database import get_db, init_db  # noqa: E402
 
 
@@ -347,3 +347,40 @@ async def remove_from_watchlist(
     with db:
         db.execute("DELETE FROM watchlist WHERE id = ?", (entry_id,))
     return Response(status_code=204)
+
+# -------------------------------------------------------- recommendations
+def seen_tmdb_ids(db: sqlite3.Connection, guild_id: str, discord_id: str) -> set[int]:
+    """Movies this member has already rated or saved in this server."""
+    rows = db.execute(
+        """SELECT t.tmdb_id FROM ratings r
+             JOIN members m ON m.id = r.member_id JOIN titles t ON t.id = r.title_id
+            WHERE r.guild_id = ? AND m.discord_id = ?
+           UNION
+           SELECT t.tmdb_id FROM watchlist w
+             JOIN members m ON m.id = w.member_id JOIN titles t ON t.id = w.title_id
+            WHERE w.guild_id = ? AND m.discord_id = ?""",
+        (guild_id, discord_id, guild_id, discord_id),
+    ).fetchall()
+    return {r["tmdb_id"] for r in rows}
+
+
+@app.get("/genres")
+async def list_genres():
+    """The movie genres available for recommendations."""
+    return [{"id": genre_id, "name": name} for name, genre_id in sorted(recommend.GENRES.items())]
+
+
+@app.get("/recommendations")
+async def get_recommendations(
+    guild_id: str,
+    discord_id: str,
+    genre: str = Query(min_length=1, max_length=50),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """10 random well-rated movies in a genre, skipping ones the member has rated or saved."""
+    found = recommend.find_genre(genre)
+    if found is None:
+        raise HTTPException(404, f'I do not know the genre "{genre}". Pick one from the suggestions.')
+    name, genre_id = found
+    movies = await recommend.recommend(genre_id, seen_tmdb_ids(db, guild_id, discord_id))
+    return {"genre": name, "movies": movies}
