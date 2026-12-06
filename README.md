@@ -32,10 +32,10 @@ The bot never touches the database. Every read and write goes through the API.
 | `/recommend genre:<genre>` | Pick a genre from the list Discord shows and get 10 movies. Results are varied, filtered for quality, and skip movies you have already rated or saved | Read |
 
 
-Title fields autocomplete from TMDB as you type. A member can rate a movie once per server, and ratings are visible to the whole server.
+Title fields autocomplete from TMDB as you type (the watchlist commands that act on a saved movie suggest from your own list instead). A member can rate a movie once per server, and ratings are visible to the whole server.
 
+Each member's watchlist is private. The API only returns a watchlist to its owner, and every watchlist reply is visible only to the member who ran the command.
 
-Each member's watchlist is private: only that member can see it, and the bot's replies to watchlist commands are visible only to them.
 
 ## API endpoints
 
@@ -91,14 +91,8 @@ Set `DISCORD_GUILD_ID` in `.env` while developing so slash commands show up inst
 ```
 api/database.py   schema and connections
 api/tmdb.py       TMDB wrapper
+api/recommend.py  genre list and recommendation logic
 api/main.py       FastAPI routes
 bot/api_client.py HTTP client for the API
 bot/main.py       slash commands
 ```
-
-The recommender and watchlist will add to these files rather than create new ones, unless the code grows enough to split.
-
-## Known limitations
-
-- A review can be changed with `/editrating` but not cleared, because leaving the review blank means "do not change it."
-- The bot and API have only been tested with TMDB mocked. Live testing against Discord and TMDB is the next step.
